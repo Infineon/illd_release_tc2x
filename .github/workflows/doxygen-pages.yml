@@ -3,6 +3,7 @@ name: Publish Doxygen Documentation
 on:
   push:
     branches:
+      - main
       - pre-publish/**
   workflow_dispatch:
 
