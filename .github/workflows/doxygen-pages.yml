@@ -3,8 +3,6 @@ name: Publish Doxygen Documentation
 on:
   push:
     branches:
-      - main
-      - master
       - pre-publish/**
   workflow_dispatch:
 
@@ -31,13 +29,14 @@ jobs:
       - name: Install Doxygen
         run: |
           sudo apt-get update
-          sudo apt-get install -y doxygen graphviz
+          sudo apt-get install -y doxygen
 
+      # Graphs would push five devices and tagged releases past the Pages size limit.
       - name: Generate documentation
         shell: pwsh
-        run: ./scripts/build-doxygen.ps1 -OutputDirectory build/doxygen -Clean
+        run: ./scripts/build-doxygen.ps1 -OutputDirectory build/doxygen -DisableGraphs -Clean
 
-      - name: Prepare versioned Pages artifact
+      - name: Prepare Pages artifact
         shell: pwsh
         run: ./scripts/prepare-doxygen-pages.ps1 -DoxygenOutputDirectory build/doxygen -OutputDirectory build/pages
 
