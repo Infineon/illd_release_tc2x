@@ -1,5 +1,7 @@
 # iLLD Release TC2x
 
+[API documentation](https://infineon.github.io/illd_release_tc2x/)
+
 
 ## Folder Structure
 The `illd_release_tc2x` repo contains the following folders and files:
