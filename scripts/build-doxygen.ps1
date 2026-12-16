@@ -1,11 +1,10 @@
 [CmdletBinding()]
 param(
+    [string[]]$Device,
     [string]$ToolsDocPath,
     [string]$OutputDirectory,
-    [string]$WarningLogPath,
-    [string]$WarningReportPath,
+    [string]$WarningReportDirectory,
     [string]$DoxygenExecutable = "doxygen",
-    [string[]]$Device,
     [switch]$DisableGraphs,
     [switch]$Clean
 )
@@ -199,92 +198,102 @@ if (-not $OutputDirectory) {
     $OutputDirectory = Join-Path $repoRoot "build/doxygen"
 }
 
-if (-not $WarningLogPath) {
-    $WarningLogPath = Join-Path $OutputDirectory "doxygen-warnings.log"
+if (-not $WarningReportDirectory) {
+    $WarningReportDirectory = Join-Path $repoRoot "doc"
 }
 
-if (-not $WarningReportPath) {
-    $WarningReportPath = Join-Path $repoRoot "doc/doxygen-warnings-report.md"
-}
-
-# TC2x layout: src/<Device>/BaseSw/{iLLD/<Device>, Infra, Service}. Every device ships its own
-# copy of the sources, so Doxygen runs once per device.
-$sourceRoot = Join-Path $repoRoot "src"
-$devices = @(Get-ChildItem -LiteralPath $sourceRoot -Directory |
+# TC2x layout: src/<Device>/BaseSw/{iLLD/<Device>, Infra, Service}, one package per device
+$srcPath = Join-Path $repoRoot "src"
+$available = @(Get-ChildItem -LiteralPath $srcPath -Directory |
     Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName "BaseSw/iLLD/$($_.Name)") } |
     Select-Object -ExpandProperty Name)
 
+if ($available.Count -eq 0) {
+    throw "No device packages found under $srcPath"
+}
+
+$devices = $available
 if ($Device) {
-    $devices = @($devices | Where-Object { $Device -contains $_ })
+    $devices = @(foreach ($name in $Device) {
+        $match = $available | Where-Object { $_ -ieq $name } | Select-Object -First 1
+        if (-not $match) {
+            throw "Device '$name' not found. Available: $($available -join ', ')"
+        }
+        $match
+    })
 }
 
-if ($devices.Count -eq 0) {
-    throw "No iLLD device sources found under $sourceRoot"
-}
-
-# The version header defines MAJOR/MINOR/REVISION
 function Get-DeviceVersion {
-    param([Parameter(Mandatory = $true)][string]$DeviceName)
+    param([Parameter(Mandatory = $true)][string]$LldPath)
 
-    $versionHeaderPath = Join-Path $sourceRoot "$DeviceName/BaseSw/iLLD/$DeviceName/Tricore/IfxLldVersion.h"
-    if (-not (Test-Path -LiteralPath $versionHeaderPath)) {
-        return "V1.22.0"
+    $versionHeaderPath = Join-Path $LldPath "Tricore/IfxLldVersion.h"
+    if (Test-Path -LiteralPath $versionHeaderPath) {
+        $text = [System.IO.File]::ReadAllText($versionHeaderPath)
+        $parts = foreach ($key in "MAJOR", "MINOR", "REVISION") {
+            if ($text -match "IFX_LLD_VERSION_$key\s+(\d+)") { $Matches[1] } else { "0" }
+        }
+        return "V" + ($parts -join ".")
     }
 
-    $major    = (Select-String -LiteralPath $versionHeaderPath -Pattern "IFX_LLD_VERSION_MAJOR\s+(\d+)" | Select-Object -First 1).Matches[0].Groups[1].Value
-    $minor    = (Select-String -LiteralPath $versionHeaderPath -Pattern "IFX_LLD_VERSION_MINOR\s+(\d+)" | Select-Object -First 1).Matches[0].Groups[1].Value
-    $revision = (Select-String -LiteralPath $versionHeaderPath -Pattern "IFX_LLD_VERSION_REVISION\s+(\d+)" | Select-Object -First 1).Matches[0].Groups[1].Value
-    return "V$major.$minor.$revision"
-}
+    $readmePath = Join-Path $repoRoot "README.md"
+    if (Test-Path -LiteralPath $readmePath) {
+        $versionMatch = Select-String -LiteralPath $readmePath -Pattern "iLLD Release version:?\s*(V[\d.]+)" | Select-Object -First 1
+        if ($versionMatch) {
+            return $versionMatch.Matches[0].Groups[1].Value
+        }
+    }
 
-if ($Clean -and (Test-Path -LiteralPath $OutputDirectory)) {
-    Remove-Item -LiteralPath $OutputDirectory -Recurse -Force
+    return "V0.0.0"
 }
-
-New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 
 $haveDot = (-not $DisableGraphs) -and [bool](Get-Command dot -ErrorAction SilentlyContinue)
-$configPath = Join-Path $repoRoot "Doxyfile"
-$deviceLogPaths = @()
-$reportVersion = Get-DeviceVersion $devices[0]
+$doxyfilePath = Join-Path $repoRoot "Doxyfile"
+$noise = "obsolete|ALIASES|To avoid this warning|CLASS_GRAPH"
+$built = @()
 
-foreach ($deviceName in $devices) {
-    $librariesPath = Join-Path $sourceRoot "$deviceName/BaseSw"
-    $lldPath       = Join-Path $librariesPath "iLLD/$deviceName"
+foreach ($dev in $devices) {
+    $librariesPath = Join-Path $srcPath "$dev/BaseSw"
+    $lldPath       = Join-Path $librariesPath "iLLD/$dev"
     $infraPath     = Join-Path $librariesPath "Infra"
     $servicePath   = Join-Path $librariesPath "Service"
-    $deviceOutput  = Join-Path $OutputDirectory $deviceName
-    $deviceLogPath = Join-Path $deviceOutput "doxygen-warnings.log"
-    $version       = Get-DeviceVersion $deviceName
+    $version       = Get-DeviceVersion -LldPath $lldPath
+
+    $deviceOutput = Join-Path $OutputDirectory $dev
+    $warningLog   = Join-Path $deviceOutput "doxygen-warnings.log"
+    $reportPath   = Join-Path $WarningReportDirectory "doxygen-warnings-report-$dev.md"
+
+    if ($Clean -and (Test-Path -LiteralPath $deviceOutput)) {
+        Remove-Item -LiteralPath $deviceOutput -Recurse -Force
+    }
 
     New-Item -ItemType Directory -Force -Path $deviceOutput | Out-Null
 
     $env:CFG_PATH              = ConvertTo-DoxygenPath $toolsDoxygenPath
     $env:ILLD_COMMON_FILES     = ConvertTo-DoxygenPath ([System.IO.Path]::Combine($toolsDoxygenPath, "common"))
     $env:ILLD_DOXYGEN_DST      = ConvertTo-DoxygenPath $deviceOutput
-    $env:ILLD_DOXYGEN_WARN_LOG = ConvertTo-DoxygenPath $deviceLogPath
-    $env:ILLD_DUT_SRC_FILES    = ConvertTo-DoxygenPath $lldPath
+    $env:ILLD_DOXYGEN_WARN_LOG = ConvertTo-DoxygenPath $warningLog
+    $env:ILLD_DUT_SRC_FILES    = Join-DoxygenPathList @($lldPath)
     $env:ILLD_EXCLUDE_DIR      = ""
     $env:ILLD_EXCLUDE_PATTERN  = "*/.git/* */build/* */_Reg/* */_RegInternal/* */Sfr/* */_PinMap/*"
     $env:ILLD_HAVE_DOT         = if ($haveDot) { "YES" } else { "NO" }
-    $env:ILLD_INFRA            = if (Test-Path -LiteralPath $infraPath)   { ConvertTo-DoxygenPath $infraPath }   else { "" }
+    $env:ILLD_INFRA            = if (Test-Path -LiteralPath $infraPath)   { Join-DoxygenPathList @($infraPath) }   else { "" }
     $env:ILLD_LOGO             = ConvertTo-DoxygenPath ([System.IO.Path]::Combine($toolsDoxygenPath, "common", "images", "infineon_logo.png"))
-    $env:ILLD_SRVSW            = if (Test-Path -LiteralPath $servicePath) { ConvertTo-DoxygenPath $servicePath } else { "" }
+    $env:ILLD_SRVSW            = if (Test-Path -LiteralPath $servicePath) { Join-DoxygenPathList @($servicePath) } else { "" }
     $env:ILLD_SSW              = ""
     $env:ILLD_STRIP_PATH       = ConvertTo-DoxygenPath $librariesPath
     $env:ILLD_VERSION          = $version
-    $env:VERIF_DUT             = $deviceName
+    $env:VERIF_DUT             = $dev
     $env:VERIF_LLD             = ConvertTo-DoxygenPath $lldPath
 
-    Write-Host "Generating Doxygen documentation for $deviceName iLLD $version"
-    Write-Host "Using Doxygen config: $sharedConfigPath"
-    Write-Host "Output directory: $deviceOutput"
-    Write-Host "Graphviz dot enabled: $env:ILLD_HAVE_DOT"
+    Write-Host "Generating Doxygen documentation for $dev iLLD $version (Graphviz dot: $env:ILLD_HAVE_DOT)"
 
-    # Doxyfile uses a repo-relative @INCLUDE, so run from the repo root
+    # The Doxyfile uses a repo-relative @INCLUDE, so run from the repo root.
     Push-Location $repoRoot
     try {
-        & $DoxygenExecutable $configPath
+        & $DoxygenExecutable $doxyfilePath 2>&1 |
+            ForEach-Object { "$_" } |
+            Where-Object { $_ -match "error" -and $_ -notmatch $noise } |
+            ForEach-Object { Write-Host $_ }
         $doxygenExitCode = $LASTEXITCODE
     }
     finally {
@@ -292,7 +301,7 @@ foreach ($deviceName in $devices) {
     }
 
     if ($doxygenExitCode -ne 0) {
-        exit $doxygenExitCode
+        throw "Doxygen failed for $dev with exit code $doxygenExitCode"
     }
 
     $htmlIndexPath = [System.IO.Path]::Combine($deviceOutput, "html", "index.html")
@@ -300,19 +309,12 @@ foreach ($deviceName in $devices) {
         throw "Doxygen completed but no HTML index was found at $htmlIndexPath"
     }
 
-    $deviceLogPaths += $deviceLogPath
-    Write-Host "Doxygen HTML generated at $htmlIndexPath"
+    New-DoxygenWarningReport -LogPath $warningLog -ReportPath $reportPath -Version $version
+
+    $built += $htmlIndexPath
 }
 
-# Warnings carry repo-relative paths (src/<Device>/...), so the per-device logs can be merged as-is
-$existingLogs = @($deviceLogPaths | Where-Object { Test-Path -LiteralPath $_ })
-if ($existingLogs.Count -gt 0) {
-    Get-Content -LiteralPath $existingLogs | Set-Content -LiteralPath $WarningLogPath -Encoding utf8
-}
-else {
-    Set-Content -LiteralPath $WarningLogPath -Value @() -Encoding utf8
-}
-
-New-DoxygenWarningReport -LogPath $WarningLogPath -ReportPath $WarningReportPath -Version $reportVersion
-
-Write-Host "Doxygen warning report generated at $WarningReportPath"
+Write-Host ""
+Write-Host "Doxygen HTML generated:"
+$built | ForEach-Object { Write-Host "  $_" }
+Write-Host "Doxygen warning reports generated in $WarningReportDirectory"
