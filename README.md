@@ -1,16 +1,15 @@
 # iLLD Release TC2x
 
-[API documentation](https://infineon.github.io/illd_release_tc2x/)
-
 
 ## Folder Structure
 The `illd_release_tc2x` repo contains the following folders and files:
 
-* `doc`      : Contains the TC2xx devices User Manual and iLLD Release note.
+* `github`   : Contains the github workflow files.
+* `doc`      : Contains the doxygen files, README containing link to github IO documentation and iLLD Release notes.
 * `examples` : Contains the BaseFramework for all TC2xx devices and the BlinkyLed example project.
-* `exe`      : Contains the installer for the iLLD package.
+* `scripts`  : Contains the scripts for generating doxygen documentation.
 * `src`      : Contains the source code for TC2xx devices.
-* `IFASLL202501`: contains the click license for TC3xx
+* `IfxLicense`: Contains the click license for TC2xx.
 * `Readme.md`: Contains information about folder structure, package usage and iLLD software
 			   release version.
 
@@ -20,8 +19,12 @@ For instructions on integrating the BlinkyLed example files into the TC2xx Basef
 
 
 ## iLLD Version Information
-* iLLD Release version: V1.22.0
+* iLLD Release version: V1.23.0
 
 
 ## Revision History
 For a summary of changes, please refer to Section 3.1 of the release notes in the doc folder.
+
+
+## API Documentaion
+The iLLD API reference is published as GitHub Pages: https://infineon.github.io/illd_release_tc2x/
